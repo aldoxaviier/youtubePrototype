@@ -1,0 +1,142 @@
+const { redisClient } = require('./utils/redis');
+require('dotenv').config();
+
+const getAllComments = async() => {
+    const params = new URLSearchParams({
+        part: "snippet,replies",
+        videoId: "6p2UVU4YDyA",
+        maxResults: "20",
+        order: "time",
+        key: process.env.ACCESS_TOKEN
+    });
+
+    const response = await fetch("https://www.googleapis.com/youtube/v3/commentThreads?" + params,{
+        method: "GET"
+    });
+    const data = await response.json();
+    return data.items;
+}
+
+const getUploadedPlaylistId = async () => {
+    const params = new URLSearchParams({
+        part: "contentDetails",
+        mine: "true",
+    });
+    const access_token = await redisClient.get("youtube_access_token");
+    const response = await fetch("https://www.googleapis.com/youtube/v3/channels?" + params.toString(), {
+        method: "GET",
+        headers: {
+            Authorization: `Bearer ${access_token}`,
+        }
+    });
+    const data = await response.json();
+    return data.items[0].contentDetails.relatedPlaylists.uploads;
+}
+
+const getAllVideos = async () => {
+    const playlistIdData = await getUploadedPlaylistId();
+    console.log("Playlist ID:", playlistIdData)
+    const params = new URLSearchParams({
+        part: "snippet",
+        playlistId: playlistIdData
+    });
+    const access_token = await redisClient.get("youtube_access_token"); 
+    const response = await fetch("https://www.googleapis.com/youtube/v3/playlistItems?" + params.toString(), {
+        method: "GET",
+        headers: {
+            Authorization: `Bearer ${access_token}`,
+        }
+    });
+    const data = await response.json();
+    return data;
+}
+
+const insertComment = async (message) => {
+    const access_token = await redisClient.get("youtube_access_token");
+    const body = {
+        "snippet": {
+            "videoId": "6p2UVU4YDyA",
+            "topLevelComment": {
+                "snippet": {
+                    "textOriginal": message
+                }
+            }
+        }
+    }
+    const params = new URLSearchParams({
+        part: "snippet"
+    });
+    const response = await fetch("https://www.googleapis.com/youtube/v3/commentThreads?" + params.toString(), {
+        method: "POST",
+        headers: {
+            Authorization: `Bearer ${access_token}`,
+            "Content-Type": "application/json"
+        },
+        body: JSON.stringify(body)
+    });
+    console.log("Insert Comment Response Status:", await response.json());
+}
+
+const authenticate = async (req, res) => {
+    const params = new URLSearchParams({
+        client_id: process.env.CLIENT_ID,
+        redirect_uri: process.env.REDIRECT_URI,
+        response_type: "code",
+        scope: "https://www.googleapis.com/auth/youtube.force-ssl",
+        access_type: "offline",
+        prompt: "consent"
+    });
+    res.redirect("https://accounts.google.com/o/oauth2/v2/auth?" + params.toString());
+}
+
+const callback = async (code) => {
+    const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+        code,
+        client_id: process.env.CLIENT_ID,
+        client_secret: process.env.CLIENT_SECRET,
+        redirect_uri: process.env.REDIRECT_URI,
+        grant_type: "authorization_code",
+        }),
+    });
+
+    console.log("client id:", process.env.CLIENT_ID);
+    console.log("client secret:", process.env.CLIENT_SECRET);
+    console.log("redirect uri:", process.env.REDIRECT_URI);
+
+    const tokens = await tokenResponse.json();
+    await redisClient.set("youtube_access_token", tokens.access_token);
+}
+
+const getLiveChats = async () => {
+    const broadcasts = await getLiveBroadcastId();
+    return broadcasts;
+}
+
+const getLiveBroadcastId = async () => {
+    const access_token = await redisClient.get("youtube_access_token");
+    const params = new URLSearchParams({
+        part: "snippet",
+        broadcastStatus: "active",
+        mine: "true"
+    });
+    const response = await fetch("https://www.googleapis.com/youtube/v3/liveBroadcasts?" + params.toString(), {
+        method: "GET",
+        headers: {
+            Authorization: `Bearer ${access_token}`,
+        }
+    });
+    const data = await response.json();
+    return data.items;
+}
+
+module.exports = {
+    getAllComments,
+    insertComment,
+    authenticate,
+    callback,
+    getAllVideos,
+    getLiveChats
+};
