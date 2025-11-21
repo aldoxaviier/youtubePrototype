@@ -1,4 +1,4 @@
-const { redisClient } = require("./utils/redis");
+const localStorage = require("./utils/storage");
 const cron = require("node-cron");
 require("dotenv").config();
 const dayjs = require("dayjs");
@@ -8,29 +8,29 @@ const FETCH_COST = 1;
 
 const resetQuotaIfNeeded = async () => {
     const today = dayjs().format("YYYY-MM-DD");
-    const lastReset = await redisClient.get("last_reset_day");
+    const lastReset = await localStorage.getItem("last_reset_day");
 
     if (lastReset !== today) {
-        await redisClient.set("quota_used_today", 0);
-        await redisClient.set("last_reset_day", today);
-        await redisClient.set("fetch_count_today", 0);
+        await localStorage.setItem("quota_used_today", 0);
+        await localStorage.setItem("last_reset_day", today);
+        await localStorage.setItem("fetch_count_today", 0);
         console.log("✨ Quota reset for new day");
     }
 }
 
 const canFetchToday = async () => {
-    const count = parseInt(await redisClient.get("fetch_count_today") || "0", 10);
+    const count = parseInt(await localStorage.getItem("fetch_count_today") || "0", 10);
     return count < getMaxFetchCount();
 }
 
 const canUsePoints = async (pointsNeeded) => {
-    const used = parseInt(await redisClient.get("quota_used_today") || "0");
+    const used = parseInt(await localStorage.getItem("quota_used_today") || "0");
     return used + pointsNeeded <= 10000;
 }
 
 const usePoints = async (points) => {
-    const used = parseInt(await redisClient.get("quota_used_today") || "0");
-    await redisClient.set("quota_used_today", used + points);
+    const used = parseInt(await localStorage.getItem("quota_used_today") || "0");
+    await localStorage.setItem("quota_used_today", used + points);
 }
 
 const getMaxFetchCount = () => {
@@ -79,7 +79,7 @@ const getUploadedPlaylistId = async () => {
     part: "contentDetails",
     mine: "true",
   });
-  const access_token = await redisClient.get("youtube_access_token");
+  const access_token = await localStorage.getItem("youtube_access_token");
   const response = await fetch(
     "https://www.googleapis.com/youtube/v3/channels?" + params.toString(),
     {
@@ -100,7 +100,7 @@ const getAllVideos = async () => {
     part: "snippet",
     playlistId: playlistIdData,
   });
-  const access_token = await redisClient.get("youtube_access_token");
+  const access_token = await localStorage.getItem("youtube_access_token");
   const response = await fetch(
     "https://www.googleapis.com/youtube/v3/playlistItems?" + params.toString(),
     {
@@ -120,7 +120,7 @@ const insertComment = async (message) => {
     console.log("⛔ Skipped insert comment: Quota exceeded");
     return;
   }
-  const access_token = await redisClient.get("youtube_access_token");
+  const access_token = await localStorage.getItem("youtube_access_token");
   const body = {
     snippet: {
       videoId: "6p2UVU4YDyA",
@@ -183,13 +183,13 @@ const callback = async (code) => {
 
   const tokens = await tokenResponse.json();
   console.log("Tokens received:", tokens);
-  await redisClient.set("youtube_access_token", tokens.access_token);
+  await localStorage.setItem("youtube_access_token", tokens.access_token);
+  await localStorage.setItem("youtube_refresh_token", tokens.refresh_token);
 };
 
 const getLiveChats = async () => {
   const liveChatId = await getLiveBroadcastId();
-  const access_token = await redisClient.get("youtube_access_token");
-
+  const access_token = await localStorage.getItem("youtube_access_token");
   const params = new URLSearchParams({
     part: "snippet",
     liveChatId: liveChatId,
@@ -211,7 +211,7 @@ const getLiveChats = async () => {
 };
 
 const getLiveBroadcastId = async () => {
-  const access_token = await redisClient.get("youtube_access_token");
+  const access_token = await localStorage.getItem("youtube_access_token");
   const params = new URLSearchParams({
     part: "snippet, status",
     mine: "true",
@@ -235,7 +235,7 @@ const getLiveBroadcastId = async () => {
 
 const insertLiveComment = async (message) => {
   const liveChatId = await getLiveBroadcastId();
-  const access_token = await redisClient.get("youtube_access_token");
+  const access_token = await localStorage.getItem("youtube_access_token");
 
   const params = new URLSearchParams({
     part: "snippet",
@@ -268,7 +268,27 @@ const insertLiveComment = async (message) => {
   return data.items;
 };
 
+ const refreshAccessToken = async () => {
+  const refreshToken = await localStorage.getItem("youtube_refresh_token");
+  const body = new URLSearchParams({
+    client_id: process.env.CLIENT_ID,
+    client_secret: process.env.CLIENT_SECRET,
+    refresh_token: refreshToken,
+    grant_type: "refresh_token",
+  });
 
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    body,
+  });
+
+  const data = await res.json();
+  await localStorage.setItem("youtube_access_token", data.access_token);
+  return data; 
+}
 
 module.exports = {
   getAllComments,
@@ -278,4 +298,5 @@ module.exports = {
   getAllVideos,
   getLiveChats,
   insertLiveComment,
+  refreshAccessToken,
 };

@@ -53,6 +53,16 @@ const callback = async (req, res) => {
   }
 };
 
+const refreshAccessToken = async (req, res) => {
+  try {
+    const data = await service.refreshAccessToken();
+    res.status(200).send(data);
+  } catch (err) {
+    console.error(err);
+    res.status(500).send("Internal Server Error");
+  }
+};
+
 const getLiveChats = async (req, res) => {
   try {
     const result = await service.getLiveChats();
@@ -81,4 +91,5 @@ module.exports = {
   getAllVideos,
   getLiveChats,
   insertLiveComment,
+  refreshAccessToken,
 };
